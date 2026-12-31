@@ -621,13 +621,13 @@ void imp_cache_invalidate() {
 // The IMP that unimplemented selectors resolve to (mlr_objc_unimplemented_sel, cached like any IMP).
 IMP unimplemented_imp() { return ::machlator::x86::host_fn(&mlr_objc_unimplemented_sel); }
 
+}  // namespace
+
 // True when `imp` is that stub.  The x86 translator's method cache (ocerz_method_of) must not keep it: a lookup
 // that answered "not implemented" while a class was still being registered would otherwise be cached for good,
 // while the same lookup later gives the real method (Unturned: PlayerWindowView mouseMoved: went to the stub 545
 // times; the host cache already held the real IMP).
 bool is_unimplemented_imp(const IMP imp) { return imp == unimplemented_imp(); }
-
-}  // namespace
 
 bool lookup_is_cached(const ObjcObject* self, SEL sel) {
     const ImpCache* c = mlr_objc_imp_cache.load(std::memory_order_acquire);
