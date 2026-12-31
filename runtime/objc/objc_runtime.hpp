@@ -33,6 +33,9 @@ struct ObjcObject {
 // +initialize is not kept, and neither is one that follows from more than the isa.
 bool lookup_is_cached(const ObjcObject* self, SEL sel);
 
+// True when `imp` is the stub an unimplemented selector resolves to (IMP of mlr_objc_unimplemented_sel).
+bool is_unimplemented_imp(IMP imp);
+
 // Selector-name hash for the method tables: heterogeneous lookup (find(const char*) / find(string_view)) without
 // building a std::string per lookup, which allocated for every selector longer than 22 characters.
 struct SelNameHash {

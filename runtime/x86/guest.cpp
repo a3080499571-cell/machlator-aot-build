@@ -128,6 +128,21 @@ uint64_t method_lookup(uint64_t self, uint64_t sel, uint64_t* cls)
 {
     auto* const object = reinterpret_cast<objc::ObjcObject*>(self);
     const objc::IMP imp = mlr_objc_lookup_imp(object, reinterpret_cast<objc::SEL>(sel));
+    // Never let the stub be cached under this class: ocerz_method_of stores the pair (cls, sel, imp) in the JIT's
+    // method cache (ocerz_method_cache) when cls is non-zero, and a stub written there stays until the next flush.
+    // cls = 0 leaves the entry out; the next send looks the method up again.
+    if (objc::is_unimplemented_imp(imp)) {
+        *cls = 0;
+        // A stub may already sit in the JIT's method cache from an earlier lookup (a class still being registered):
+        // drop the cache so no later send jumps to it, and the next lookup finds the real method once it is there.
+        static thread_local uint64_t s_flushed_at = 0;
+        const uint64_t now = reinterpret_cast<uint64_t>(object) ^ reinterpret_cast<uint64_t>(reinterpret_cast<uintptr_t>(reinterpret_cast<void*>(sel)));
+        if (g_lib.ocerz_method_cache_flush && s_flushed_at != now) {
+            s_flushed_at = now;
+            methods_changed();
+        }
+        return reinterpret_cast<uint64_t>(program_fn(reinterpret_cast<void*>(imp)));
+    }
     *cls = objc::lookup_is_cached(object, reinterpret_cast<objc::SEL>(sel)) ? reinterpret_cast<uint64_t>(object->isa) : 0;
     return reinterpret_cast<uint64_t>(program_fn(reinterpret_cast<void*>(imp)));
 }
