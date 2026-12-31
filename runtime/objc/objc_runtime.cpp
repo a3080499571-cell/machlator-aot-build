@@ -1229,6 +1229,18 @@ void ocerz_mlr_report_objc_missing() {
 
 extern "C" void mlr_objc_log_unimplemented(void* self, SEL op, void* caller) {
     const uint64_t n = g_unimpl_total.fetch_add(1, std::memory_order_relaxed) + 1;
+    // The stub was reached, so the x86 translator's method cache (ocerz_method_cache, aarchx) held a hit that pointed
+    // here -- an "unimplemented" stored when the class was still being registered or its method was not yet there, and a
+    // hit in that cache never calls the lookup again. Flush it once: the next send misses, looks the method up in the
+    // host tables (which hold the real IMP) and stores that. A selector the host really has no method for simply
+    // answers the stub again after the flush (the flag is one-shot).
+    static std::atomic<bool> s_flushed{false};
+    if (n <= 8 || n % 1000 == 0) {
+        if (!s_flushed.exchange(true, std::memory_order_relaxed)) {
+            x86::methods_changed();
+            MLR_LOGW(kTag, "unimplemented ObjC: flushed the translator's method cache once (ocerz_method_cache_flush)");
+        }
+    }
     // Printable during the run too: a game that crashes (the usual end of an Unturned run here) never reaches the
     // report at _exit. The first one and then every 1000, one line each, with the selector.
     if (n == 1 || n % 1000 == 0) {
