@@ -14,6 +14,7 @@
 #include <map>
 #include <unordered_map>
 #include <shared_mutex>
+#include <string>
 #include <string_view>
 #include <unordered_set>
 #include <vector>
@@ -1198,7 +1199,43 @@ namespace {
 ObjcClass* dispatch_class_of(ObjcObject* obj);
 }  // namespace
 
+// Diagnostic (2026-12-31): how many messages reached the unimplemented stub in this process, and the last few
+// (class, selector) pairs. The once-per-pair warning below cannot tell a one-off from a hot path; this count can.
+// Reported by ocerz_mlr_report_objc_missing() at exit (darwin_crt's _exit).
+namespace {
+std::atomic<uint64_t> g_unimpl_total{0};
+std::mutex g_unimpl_mtx;
+std::unordered_map<std::string, uint64_t> g_unimpl_sels;
+}
+
+void ocerz_mlr_report_objc_missing() {
+    const uint64_t total = g_unimpl_total.load(std::memory_order_relaxed);
+    std::lock_guard lock(g_unimpl_mtx);
+    MLR_LOGI(kTag, "unimplemented ObjC messages: %llu in %zu distinct selectors", (unsigned long long)total, g_unimpl_sels.size());
+    // Most frequent first, at most 12 lines.
+    std::vector<std::pair<std::string, uint64_t>> v(g_unimpl_sels.begin(), g_unimpl_sels.end());
+    std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    for (size_t i = 0; i < v.size() && i < 12; ++i)
+        MLR_LOGI(kTag, "unimplemented ObjC selector: %s x%llu", v[i].first.c_str(), (unsigned long long)v[i].second);
+}
+
 extern "C" void mlr_objc_log_unimplemented(void* self, SEL op, void* caller) {
+    g_unimpl_total.fetch_add(1, std::memory_order_relaxed);
+    if (op) {
+        const char* cls = nullptr;
+        if (is_valid_heap_objc_ptr(self)) {
+            const ObjcClass* c = dispatch_class_of(static_cast<ObjcObject*>(self));
+            cls = c && c->name ? c->name : "<no class>";
+        }
+        std::string name = cls ? std::string(cls) + " " + op : std::string(op);
+        // Keep the map bounded: a game may miss on many generated selectors.
+        std::lock_guard lock(g_unimpl_mtx);
+        if (g_unimpl_sels.size() < 512) g_unimpl_sels[name]++;
+        else {
+            auto it = g_unimpl_sels.find(name);
+            if (it != g_unimpl_sels.end()) it->second++;
+        }
+    }
     struct PairHash {
         size_t operator()(const std::pair<const void*, const void*>& p) const noexcept {
             return std::hash<const void*>{}(p.first) * 31 ^ std::hash<const void*>{}(p.second);

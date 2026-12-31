@@ -446,6 +446,10 @@ void run_pending_loads();
 // Registers all 32 libobjc.A.dylib symbols (and NSObject class/metaclass) into SymbolResolver.
 void register_objc_runtime(loader::SymbolResolver& resolver);
 
+// Diagnostic (2026-12-31): prints how many messages reached the unimplemented-selector stub, and the most frequent
+// (class, selector) pairs. Called at exit from darwin_crt's _exit.
+void ocerz_mlr_report_objc_missing();
+
 // Native ARM64 dispatchers
 extern "C" void* mlr_objc_msgSend(void* self, SEL op, ...);
 extern "C" void* mlr_objc_msgSendSuper2(ObjcSuper* sup, SEL op, ...);
