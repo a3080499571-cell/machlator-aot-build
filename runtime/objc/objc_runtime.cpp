@@ -1231,6 +1231,27 @@ extern "C" void mlr_objc_log_unimplemented(void* self, SEL op, void* caller) {
         }
         MLR_LOGW(kTag, "unimplemented ObjC messages so far: %llu (last %s %s)", (unsigned long long)n,
                  cname, op ? op : "<null>");
+        // Once, at the first one: why did the lookup not find a method the binary has? Print both lookup starts
+        // (dispatch_class_of, what mlr_objc_lookup_imp uses; object_class, what method_of_class/object_responds uses),
+        // the method tables of the chain and what method_of_class answers -- to see which of the two is right.
+        if (n == 1 && op && is_valid_heap_objc_ptr(self)) {
+            ObjcObject* obj = static_cast<ObjcObject*>(self);
+            ObjcClass* const via_dispatch = dispatch_class_of(obj);
+            const ObjcClass* const via_object = object_class(self);
+            const IMP via_method = via_object ? method_of_class(via_object, op) : nullptr;
+            MLR_LOGW(kTag, "ObjC miss detail: self=%p isa=%p dispatch_class=%p (%s) object_class=%p (%s) method_of_class=%p unimplemented=%p",
+                     self, static_cast<void*>(obj->isa), static_cast<void*>(via_dispatch),
+                     via_dispatch && via_dispatch->name ? via_dispatch->name : "?",
+                     static_cast<const void*>(via_object),
+                     via_object && via_object->name ? via_object->name : "?",
+                     via_method, unimplemented_imp());
+            for (const ObjcClass* c = via_dispatch; c && is_host_class(c); c = normalize_class(c->superclass)) {
+                bool has = false;
+                { std::lock_guard lk(g_objc_mtx); has = c->methods.find(std::string_view(op)) != c->methods.end(); }
+                MLR_LOGW(kTag, "ObjC miss chain: %s (cls=%p) methods=%zu has=%d", c->name ? c->name : "?",
+                         static_cast<const void*>(c), c->methods.size(), has ? 1 : 0);
+            }
+        }
     }
     if (op) {
         const char* cls = nullptr;
