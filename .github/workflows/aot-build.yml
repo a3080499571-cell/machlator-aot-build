@@ -1,4 +1,4 @@
-name: AOT build (push)
+name: Branch build (push)
 
 on:
   push:
