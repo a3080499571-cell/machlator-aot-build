@@ -233,7 +233,6 @@
     <string name="switch_on_with_turnip_830">On by itself for this game with the Turnip driver on an Adreno 830, and only there. Untick to compare.</string>
     <string name="switch_helper_tex_off">Off by itself for this game with the Turnip driver, for speed. If the game closes with an error of the graphics chip, tick it.</string>
     <string name="switch_x86_order">Memory accesses of the game\'s translated code are not kept in order. Faster, but the game may crash or hang.</string>
-    <string name="switch_x86_aot">Ahead of time: translate the game\'s code into the store before it starts, so the first start finds it there (test switch).</string>
     <string name="switch_x86_store">The game\'s code is translated anew at every start, and nothing of it is stored. To find out whether stored code is to blame for an error.</string>
     <string name="translated_code_ask">Delete the translated code?</string>
     <string name="translated_code_delete">Delete translated code</string>

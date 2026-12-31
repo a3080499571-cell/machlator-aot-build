@@ -12,9 +12,6 @@
 #pragma once
 
 #include <atomic>
-#include <vector>
-
-#include "aot_seed.hpp"
 #include <cstdint>
 #include <string>
 #include <tuple>
@@ -139,10 +136,6 @@ inline void note_virtual(const Object* object, R (C::*method)(A...) const)
 void* program_fn(void* fn);
 // Diagnostic: prints how many host->guest calls the process made.
 void report_calls();
-
-// Ahead of time: translate the code the images about to run are entered at into the translation store, so the
-// first launch finds the blocks there (see aot_seed.hpp for the seeds and the code ranges).
-void translate_ahead(std::vector<uint64_t> seed, std::vector<AotRange> ranges);
 // A function of the program, as something the runtime can call.
 template <typename R, typename... A>
 inline auto callable(R (*fn)(A...)) -> R (*)(A...)

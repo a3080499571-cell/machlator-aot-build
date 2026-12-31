@@ -19,10 +19,6 @@
 #include "../loader/tls_manager.hpp"
 #include "../objc/objc_runtime.hpp"
 #include "../third_party/aarchx/include/ocerz/mlr.h"
-#include "../third_party/aarchx/include/ocerz/tcache.h"
-#include "aot_seed.hpp"
-#include "../loader/macho_functions.hpp"
-#include "../loader/macho_mapper.hpp"
 #include "exceptions.hpp"
 
 extern "C" machlator::objc::IMP mlr_objc_lookup_imp(machlator::objc::ObjcObject* self, machlator::objc::SEL op);
@@ -32,19 +28,6 @@ extern "C" machlator::objc::IMP mlr_objc_lookup_super1_imp(machlator::objc::Objc
 namespace machlator::darwin_x86 {
 void register_libcxx_symbols(loader::SymbolResolver& resolver);  // darwin/libcxx_bridge_x86.cpp
 }
-
-// The translator's parts this file names, declared here: jit.h and vm.h pull "ocerz/cpu.h", whose include path is
-// not on the runtime's -I (the translator is a library of its own).
-struct OcerzVM;
-struct OcerzJitAotStats {
-    uint64_t blocks, failed, saved, present, profiled, ms;
-    int models, full;
-};
-extern "C" int ocerz_jit_aot(struct OcerzVM *vm, const uint64_t *seed, size_t nseed,
-                             const uint64_t (*rng)[2], int nrng, const uint64_t *pseed, size_t npseed,
-                             struct OcerzJitAotStats *st);
-extern "C" struct OcerzVM *ocerz_vm_process(void);
-extern "C" void ocerz_jit_require_ordered(struct OcerzVM *vm);
 
 namespace machlator::x86 {
 
@@ -66,8 +49,7 @@ constexpr const char* kTag = "MLR_X86";
     X(ocerz_host_msgsend) X(ocerz_host_msgsend_stret) X(ocerz_host_msgsend_fpret) X(ocerz_host_msgsend_super2)        \
     X(ocerz_host_msgsend_super2_stret) X(ocerz_host_msgsend_super) X(ocerz_host_msgsend_super_stret)                  \
     X(ocerz_host_msgsend_fixup) X(ocerz_host_msgsend_stret_fixup) X(ocerz_host_msgsend_super2_fixup)          \
-    X(ocerz_mlr_report_calls) X(ocerz_jit_aot) X(ocerz_vm_process) X(ocerz_tcache_bytes) \
-    X(ocerz_jit_require_ordered)
+    X(ocerz_mlr_report_calls)
 struct Library {
 #define X(name) decltype(&::name) name = nullptr;
     MLR_X86_LIBRARY(X)
@@ -450,42 +432,6 @@ const Special kSpecial[] = {
 void report_calls()
 {
     if (g_lib.ocerz_mlr_report_calls) g_lib.ocerz_mlr_report_calls();
-}
-
-// Ahead of time: translate the code the images about to run are entered at, so that the first launch of this
-// program finds the blocks in the translation store instead of translating them. seed: code entries; ranges:
-// the code sections the walk may follow (see aot_seed.hpp). A no-op when the store is off.
-void translate_ahead(std::vector<uint64_t> seed, std::vector<AotRange> ranges)
-{
-    if (!g_lib.ocerz_jit_aot || !g_lib.ocerz_vm_process) return;
-    OcerzVM* const vm = g_lib.ocerz_vm_process();
-    if (!vm) return;
-    /* Ahead of time only pays off on an empty store: a store that already holds translations gives the same blocks
-       from disk (the ordinary tcache), and once AOT has filled it to half of OCERZ_TCACHE_MAX_MB the store's own
-       room check refuses the call from then on (a store between half and full is reset by nobody). */
-    if (g_lib.ocerz_tcache_bytes && g_lib.ocerz_tcache_bytes() != 0) {
-        MLR_LOGI(kTag, "AOT: skipped, the store already holds %llu MiB",
-                 (unsigned long long)(g_lib.ocerz_tcache_bytes() >> 20));
-        return;
-    }
-    std::vector<AotRange> rng = ranges;
-    std::vector<uint64_t> flat;
-    flat.reserve(rng.size() * 2);
-    for (const AotRange& r : rng) { flat.push_back(r.lo); flat.push_back(r.hi); }
-    OcerzJitAotStats st{};
-    /* The game switches to ordered memory as soon as its second thread runs (ocerz_jit_thread_appears), and its
-       blocks after that are stored under the ordered key. A walk in the plain model (the default when this process
-       has one thread) stores blocks the game will never look for: after "Compile now" a launch found 0 of them.
-       Switch this warm-up process to ordered first, then the walk keys its blocks the way the game does. This
-       process ends right after the warm-up, so the switch sticks only here. */
-    if (g_lib.ocerz_jit_require_ordered) g_lib.ocerz_jit_require_ordered(vm);
-    const uint64_t pseed[1] = { OCERZ_TC_PROF_ORDERED };
-    const int rc = g_lib.ocerz_jit_aot(vm, seed.data(), seed.size(), reinterpret_cast<const uint64_t (*)[2]>(flat.data()),
-                                       static_cast<int>(rng.size()), pseed, 1, &st);
-    MLR_LOGI(kTag, "AOT: rc=%d seed=%zu ranges=%zu blocks=%llu saved=%llu present=%llu failed=%llu models=%d full=%d %llu ms",
-             rc, seed.size(), rng.size(), (unsigned long long)st.blocks, (unsigned long long)st.saved,
-             (unsigned long long)st.present, (unsigned long long)st.failed, st.models, st.full,
-             (unsigned long long)st.ms);
 }
 
 namespace detail {

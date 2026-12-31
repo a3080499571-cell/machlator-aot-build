@@ -308,16 +308,7 @@ class MainActivity : Activity(), TurnedScreen {
             page.update()
         }
         override fun rebuild() = page.refresh()
-        override fun compileNow() {
-            // An Intel game: the same button also clears the translated code, so that "Compile now" can fill it
-            // again (a store that already holds translations is skipped by the runtime's AOT step). The PSO
-            // warm-up and the AOT then run in one go; the process ends when they are done.
-            if (game.intelOnly && !GameRemoval.gameRunning(this@MainActivity)) {
-                GameRemoval.deleteTree(setup.translatedCodeDir())
-                setup.lookAgain()
-            }
-            launchGame(psoWarmupOnly = true)
-        }
+        override fun compileNow() = launchGame(psoWarmupOnly = true)
         override fun clearCache() = clearCacheDialog()
         override fun deleteTranslatedCode() = deleteTranslatedCodeDialog()
         override fun installDriver() = Components.pickDriver(this@MainActivity, REQ_PICK_DRIVER)

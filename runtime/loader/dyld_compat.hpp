@@ -70,8 +70,6 @@ public:
     void* lookup_symbol_with_needed(LoadedImage* image, const std::string& name, LoadedImage** where) const;
 
     uint32_t image_count() const;
-    // Calls fn for every image this program has loaded (not retired ones), in load order.
-    void for_each_image(const std::function<void(LoadedImage&)>& fn) const;
     const void* image_header(uint32_t idx) const;
     intptr_t image_vmaddr_slide(uint32_t idx) const;
     const char* image_name(uint32_t idx) const;

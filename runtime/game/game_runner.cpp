@@ -2993,14 +2993,6 @@ bool run_game_main(loader::LoadedImage* main_img, const std::string& exe_path, c
     // pthread_get_stackaddr_np): they are this mapping's, not the thread's original stack.
     uint8_t* const stack_lo = static_cast<uint8_t*>(stack_mem) + stack_pg;
     darwin::set_thread_stack_override(stack_lo, static_cast<size_t>(stack_top - reinterpret_cast<uintptr_t>(stack_lo)));
-    // Ahead of time (MACHLATOR_X86_AOT=1): translate what these images are entered at into the store before the
-    // program runs, so its first launch finds the blocks there. Off by default: a test switch for now.
-    if (x86::active() && std::getenv("MACHLATOR_X86_AOT") && std::strcmp(std::getenv("MACHLATOR_X86_AOT"), "1") == 0) {
-        std::vector<uint64_t> seed;
-        std::vector<x86::AotRange> ranges;
-        dyld.for_each_image([&](loader::LoadedImage& img) { x86::aot_seed_from_image(img, seed, ranges); });
-        x86::translate_ahead(std::move(seed), std::move(ranges));
-    }
     mlr_call_on_stack(&start, &run_game_on_stack, reinterpret_cast<void*>(stack_top));
     darwin::set_thread_stack_override(nullptr, 0);
     ret = start.ret;
@@ -3249,25 +3241,12 @@ int run_game(const RunnerConfig& cfg) {
     frameworks::register_host_net_shims(resolver);
     x86::register_intel_symbols(resolver);
     if (warm_up_pso_library(cfg, engine ? engine->shader_libraries(paths.bundle_dir) : std::vector<std::string>{})) {
-        // Ahead of time, next to the PSO warm-up the launcher's "Compile now" asks for: an Intel game's code is
-        // translated into the store now, so the first real launch finds the blocks there instead of translating
-        // them. translate_ahead skips a store that already holds translations (the ordinary tcache gives the same
-        // blocks from disk then), so the button stays one button and costs nothing when there is nothing to do.
-        if (x86::active()) {
-            if (load_game_image(paths.exe_path, dyld, vk_ctx, cfg, markers, profile)) {
-                std::vector<uint64_t> seed;
-                std::vector<x86::AotRange> ranges;
-                dyld.for_each_image([&](loader::LoadedImage& img) { x86::aot_seed_from_image(img, seed, ranges); });
-                x86::translate_ahead(std::move(seed), std::move(ranges));
-            }
-        }
         // As after a game's main(): a thread may still be inside the driver's compiler with a kernel that takes it half a
         // minute, and the device must not go from under it (SIGABRT in Mali's driver, "mutex_lock called on a destroyed
         // mutex", 2026-12-22). The launcher ends the process.
         (void)world.release();
         gfx::metal::shutdown_flush();
         gfx::vk::restore_gpu_power();
-        if (x86::active()) x86::save_translations();  // the AOT's records, flushed before the process ends
         return 0;
     }
     // Steam Cloud saves sync before the game reads them (MACHLATOR_CLOUD_SAVES, Steam mode only).

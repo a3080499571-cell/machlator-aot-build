@@ -30,8 +30,7 @@ class DebugWindows(private val activity: Activity, private val ui: UiKit, privat
 
     private fun runtimeSwitches(): List<Pair<String, List<RuntimeSwitch>>> = (if (!setup.game.intelOnly) emptyList() else listOf(
         str(R.string.intel_games) to listOf(RuntimeSwitch("MACHLATOR_X86_ORDER", "1", str(R.string.switch_x86_order)),
-            RuntimeSwitch("MACHLATOR_X86_STORE", "0", str(R.string.switch_x86_store)),
-            RuntimeSwitch("MACHLATOR_X86_AOT", "1", str(R.string.switch_x86_aot))),
+            RuntimeSwitch("MACHLATOR_X86_STORE", "0", str(R.string.switch_x86_store))),
     )) + listOf(
         str(R.string.shaders) to listOf(
             RuntimeSwitch("MACHLATOR_SHADER_AUDIT", "1", str(R.string.the_shader_translator_s_warnings_in)),

@@ -493,11 +493,6 @@ uint32_t DyldRuntime::image_count() const {
     return static_cast<uint32_t>(images_.size());
 }
 
-void DyldRuntime::for_each_image(const std::function<void(LoadedImage&)>& fn) const {
-    std::lock_guard lock(mtx_);
-    for (const auto& img : images_) fn(*img);
-}
-
 const void* DyldRuntime::image_header(uint32_t idx) const {
     std::lock_guard lock(mtx_);
     if (idx >= images_.size()) return nullptr;

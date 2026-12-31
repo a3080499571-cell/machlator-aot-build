@@ -4,7 +4,6 @@
 
 #include <cstdlib>
 #include <string>
-#include <vector>
 
 #include "exceptions.hpp"
 #include "guest.hpp"
@@ -28,7 +27,6 @@ inline void set_code(std::uintptr_t, std::uintptr_t, int) {}
 inline void add_image(std::uintptr_t, std::uintptr_t, std::uintptr_t) {}
 inline void image_gone(std::uintptr_t, std::uintptr_t) {}
 inline void save_translations() {}
-inline void translate_ahead(std::vector<std::uint64_t>, std::vector<AotRange>) {}
 inline bool is_program_code(std::uintptr_t) { return false; }
 inline bool fault(int, void*, void*) { return false; }
 inline void set_fault_handler(bool (*)(int), bool (*)(int, std::uint64_t, int, std::uint32_t, Registers&)) {}
