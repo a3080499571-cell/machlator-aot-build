@@ -44,6 +44,7 @@ extern "C" int ocerz_jit_aot(struct OcerzVM *vm, const uint64_t *seed, size_t ns
                              const uint64_t (*rng)[2], int nrng, const uint64_t *pseed, size_t npseed,
                              struct OcerzJitAotStats *st);
 extern "C" struct OcerzVM *ocerz_vm_process(void);
+extern "C" void ocerz_jit_require_ordered(struct OcerzVM *vm);
 
 namespace machlator::x86 {
 
@@ -65,7 +66,8 @@ constexpr const char* kTag = "MLR_X86";
     X(ocerz_host_msgsend) X(ocerz_host_msgsend_stret) X(ocerz_host_msgsend_fpret) X(ocerz_host_msgsend_super2)        \
     X(ocerz_host_msgsend_super2_stret) X(ocerz_host_msgsend_super) X(ocerz_host_msgsend_super_stret)                  \
     X(ocerz_host_msgsend_fixup) X(ocerz_host_msgsend_stret_fixup) X(ocerz_host_msgsend_super2_fixup)          \
-    X(ocerz_mlr_report_calls) X(ocerz_jit_aot) X(ocerz_vm_process) X(ocerz_tcache_bytes)
+    X(ocerz_mlr_report_calls) X(ocerz_jit_aot) X(ocerz_vm_process) X(ocerz_tcache_bytes) \
+    X(ocerz_jit_require_ordered)
 struct Library {
 #define X(name) decltype(&::name) name = nullptr;
     MLR_X86_LIBRARY(X)
@@ -471,9 +473,13 @@ void translate_ahead(std::vector<uint64_t> seed, std::vector<AotRange> ranges)
     flat.reserve(rng.size() * 2);
     for (const AotRange& r : rng) { flat.push_back(r.lo); flat.push_back(r.hi); }
     OcerzJitAotStats st{};
-    /* One profile entry whose rip bits are zero: aot_walk walks the seeds in the plain memory model only and
-       does not switch the process to ordered (npseed == 0 would). */
-    const uint64_t pseed[1] = { OCERZ_TC_PROF_PLAIN };
+    /* The game switches to ordered memory as soon as its second thread runs (ocerz_jit_thread_appears), and its
+       blocks after that are stored under the ordered key. A walk in the plain model (the default when this process
+       has one thread) stores blocks the game will never look for: after "Compile now" a launch found 0 of them.
+       Switch this warm-up process to ordered first, then the walk keys its blocks the way the game does. This
+       process ends right after the warm-up, so the switch sticks only here. */
+    if (g_lib.ocerz_jit_require_ordered) g_lib.ocerz_jit_require_ordered(vm);
+    const uint64_t pseed[1] = { OCERZ_TC_PROF_ORDERED };
     const int rc = g_lib.ocerz_jit_aot(vm, seed.data(), seed.size(), reinterpret_cast<const uint64_t (*)[2]>(flat.data()),
                                        static_cast<int>(rng.size()), pseed, 1, &st);
     MLR_LOGI(kTag, "AOT: rc=%d seed=%zu ranges=%zu blocks=%llu saved=%llu present=%llu failed=%llu models=%d full=%d %llu ms",
