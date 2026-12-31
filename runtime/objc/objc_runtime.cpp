@@ -1199,6 +1199,8 @@ namespace {
 ObjcClass* dispatch_class_of(ObjcObject* obj);
 }  // namespace
 
+extern "C" IMP mlr_objc_lookup_imp(ObjcObject* self, SEL op);
+
 // Diagnostic (2026-12-31): how many messages reached the unimplemented stub in this process, and the last few
 // (class, selector) pairs. The once-per-pair warning below cannot tell a one-off from a hot path; this count can.
 // Reported by ocerz_mlr_report_objc_missing() at exit (darwin_crt's _exit).
@@ -1245,6 +1247,16 @@ extern "C" void mlr_objc_log_unimplemented(void* self, SEL op, void* caller) {
                      static_cast<const void*>(via_object),
                      via_object && via_object->name ? via_object->name : "?",
                      via_method, unimplemented_imp());
+            {
+                const ImpCache* c = mlr_objc_imp_cache.load(std::memory_order_acquire);
+                const uintptr_t cached = c ? imp_cache_probe(c, reinterpret_cast<uintptr_t>(obj->isa),
+                                                              reinterpret_cast<uintptr_t>(op)) : 0;
+                const IMP again = mlr_objc_lookup_imp(obj, op);
+                MLR_LOGW(kTag, "ObjC miss cache: probe=%p (unimplemented=%p) lookup_now=%p epoch=%llu slow_lookups=%llu",
+                         reinterpret_cast<void*>(cached), unimplemented_imp(), again,
+                         (unsigned long long)g_imp_epoch.load(std::memory_order_relaxed),
+                         (unsigned long long)g_imp_slow_lookups.load(std::memory_order_relaxed));
+            }
             for (const ObjcClass* c = via_dispatch; c && is_host_class(c); c = normalize_class(c->superclass)) {
                 bool has = false;
                 { std::lock_guard lk(g_objc_mtx); has = c->methods.find(std::string_view(op)) != c->methods.end(); }
