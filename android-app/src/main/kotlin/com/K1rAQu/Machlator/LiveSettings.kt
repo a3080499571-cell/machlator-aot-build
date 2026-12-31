@@ -379,7 +379,9 @@ class LiveSettings {
             uePoolMb(s.gameRamMb).takeIf { it > 0 }?.let { "r.Streaming.PoolSize=$it" },
         ).joinToString("\n")
         const val LOOK_SENS_MIN = 20
-        const val LOOK_SENS_MAX = 300
+        // 300 was too slow for the 3D games with a 600-mouse-point swipe (1080p: 1.67 points per pixel at 300 %);
+        // the top was raised to 1000 % (5.6 points per pixel) so a slow game can be turned up. The default stays 100.
+        const val LOOK_SENS_MAX = 1000
         val AUTO_HIDE_SECONDS = listOf(0, 3, 5, 10)
         val AUTO_HIDE_LABELS get() = listOf(str(R.string.never), str(R.string.t_3_s), str(R.string.t_5_s), str(R.string.t_10_s))
         val FRAME_GEN_VALUES = listOf(0, 2, 3)
