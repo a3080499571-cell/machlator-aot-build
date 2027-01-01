@@ -395,10 +395,6 @@ static OcerzCPU *g_cpus[OCERZ_MAX_CPUS];
 static pthread_t g_cpu_threads[OCERZ_MAX_CPUS];
 static int g_cpus_n;
 static pthread_mutex_t g_cpus_lock = PTHREAD_MUTEX_INITIALIZER;
-
-/* gettid is a syscall on bionic (measured 146-180 ns on the phone): a thread's id never changes, so it is asked
-   once per thread and kept.  A forked child is a new task: ocerz_vm_atfork_child clears it. */
-static __thread uint64_t t_host_tid;
 static void guestprof_start(OcerzVM *vm);
 static void tier_start(OcerzVM *vm);
 uint64_t ocerz_exc_trap_rip;
@@ -1554,7 +1550,6 @@ void ocerz_vm_atfork_parent(void)
 void ocerz_vm_atfork_child(void)
 {
     OcerzCPU *survivor = g_fork_surviving_cpu;
-    t_host_tid = 0;
 
     if (g_tier_started)
         ocerz_tier_forked = 1;
@@ -2414,15 +2409,6 @@ int (*ocerz_engine_gprs_at)(OcerzCPU *cpu, const void *host_state, uint64_t out[
 void (*ocerz_engine_cpuid)(uint32_t leaf, uint32_t subleaf, uint32_t out[4]);
 int (*ocerz_engine_pc_in_code)(const void *pc);
 
-/* libobjc's code, or its objc_msgSend, which the shared cache keeps apart from the rest and dladdr does not name */
-static int in_host_objc(uint64_t pc)
-{
-    Dl_info di;
-    uint64_t send = (uint64_t)(uintptr_t)dlsym(RTLD_DEFAULT, "objc_msgSend");
-    return (send && pc - send < 0x100) ||
-           (dladdr((void *)(uintptr_t)pc, &di) && di.dli_fname && !strcmp(di.dli_fname, "/usr/lib/libobjc.A.dylib"));
-}
-
 static void crash_handler(int sig, siginfo_t *si, void *ctx)
 {
     static __thread volatile int depth;
@@ -2688,11 +2674,6 @@ static void crash_handler(int sig, siginfo_t *si, void *ctx)
                         "ocerz:   cause: native code jumped to %#llx, which is guest memory: it was handed"
                         " an x86 function pointer no crossing converted\n",
                         (unsigned long long)ocerz_h2g(si->si_addr));
-            else if (in_host_objc(bpc))
-                fprintf(out,
-                        "ocerz:   cause: the Objective-C runtime met an object that is not there, most often one the"
-                        " program released once too often, which would stop it under Rosetta too\n"
-                        "ocerz:   note: NSZombieEnabled=YES names the class of an object used after it was freed\n");
             else if (ocerz_host_in_guest_space(si->si_addr))
                 fprintf(out,
                         "ocerz:   cause: the fault address is in guest space, so the guest passed a bad"
@@ -2702,8 +2683,8 @@ static void crash_handler(int sig, siginfo_t *si, void *ctx)
                         bsym, (unsigned long long)ocerz_h2g(si->si_addr));
             else
                 fprintf(out,
-                        "ocerz:   cause: the fault address is outside guest space, so either ocerz marshalled"
-                        " this crossing wrong or the guest handed it something already freed\n");
+                        "ocerz:   cause: the fault address is outside guest space, so ocerz marshalled"
+                        " this crossing wrong; the guest's arguments are not implicated\n");
             fprintf(out,
                     "ocerz:   a native frame cannot be resumed or unwound, so the process stops here\n");
             fflush(out);
@@ -3520,14 +3501,8 @@ static void crash_handler(int sig, siginfo_t *si, void *ctx)
             p = str_into(p, " fs_base=");
             p = hex_into(p, c->fs_base);
             p = str_into(p, " insn@rip-24=");
-            uint8_t code[40];   /* there may be none: rip is 0 when native code stops a program that called into it */
-            mach_vm_size_t got = 0;
-            int mapped = mach_vm_read_overwrite(mach_task_self(), (mach_vm_address_t)(uintptr_t)ocerz_g2h(c->rip - 24),
-                                                sizeof code, (mach_vm_address_t)(uintptr_t)code, &got) == KERN_SUCCESS;
-            if (!mapped)
-                p = str_into(p, " unmapped");
-            for (int i = -24; mapped && i < 16; i++) {
-                uint8_t b = code[i + 24];
+            for (int i = -24; i < 16; i++) {
+                uint64_t b = ocerz_ld(c->rip + (uint64_t)(int64_t)i, 1);
                 *p++ = ' ';
                 if (i == 0) *p++ = '[';
                 *p++ = "0123456789abcdef"[(b >> 4) & 0xf];
@@ -4133,13 +4108,6 @@ static void call_sentinel_init(void)
     OCERZ_LOG("vm: call sentinel page at %#llx\n", (unsigned long long)g_call_sentinel);
 }
 
-static uint64_t host_tid(void)
-{
-    if (!t_host_tid)
-        pthread_threadid_np(NULL, &t_host_tid);
-    return t_host_tid;
-}
-
 uint64_t ocerz_vm_call_sentinel(void)
 {
     pthread_once(&g_call_sentinel_once, call_sentinel_init);
@@ -4188,7 +4156,7 @@ static int vm_call_core(OcerzVM *vm, uint64_t func, OcerzGuestCall *call, int ng
     local.host_kport = pthread_mach_thread_np(pthread_self());
     local.bridge_depth = ocerz_bridge_depth_ptr();
     local.jit_lock_depth = ocerz_jit_lock_depth_ptr();
-    local.host_tid = host_tid();
+    pthread_threadid_np(NULL, &local.host_tid);
     uint32_t prev_kport = prev_cpu ? prev_cpu->host_kport : 0;
     for (int i = 0; i < ngpr && i < 6; i++)
         local.gpr[ar[i]] = call->gpr[i];
@@ -4275,7 +4243,7 @@ static int vm_call_core(OcerzVM *vm, uint64_t func, OcerzGuestCall *call, int ng
     ocerz_jit_thread_restore(jmark);
     g_cur_cpu = &local;
     ocerz_apply_mxcsr_round(local.mxcsr);
-    if (prev_cpu && prev_kport) {   /* 0 off macOS (pthread_mach_thread_np): nothing to hide */
+    if (prev_cpu) {
         pthread_mutex_lock(&g_cpus_lock);
         prev_cpu->host_kport = 0;
         pthread_mutex_unlock(&g_cpus_lock);
@@ -4429,7 +4397,7 @@ static int vm_call_core(OcerzVM *vm, uint64_t func, OcerzGuestCall *call, int ng
     if (local.sig_stop_n)
         ocerz_jit_signal_unstop(vm, &local);
     ocerz_cpu_unregister(&local);
-    if (prev_cpu && prev_kport) {
+    if (prev_cpu) {
         pthread_mutex_lock(&g_cpus_lock);
         prev_cpu->host_kport = prev_kport;
         pthread_mutex_unlock(&g_cpus_lock);
@@ -4942,7 +4910,7 @@ static int vm_run_cpu(OcerzVM *vm, OcerzCPU *cpu)
     g_sig_recover = &jb;
 
     ocerz_cpu_register(cpu);
-    cpu->host_tid = host_tid();
+    pthread_threadid_np(NULL, &cpu->host_tid);
     cpu->cur_sys_class = -1;
     ocerz_host_sigmask_clear("run_cpu");
     const int outer_loops = t_guest_loops;
