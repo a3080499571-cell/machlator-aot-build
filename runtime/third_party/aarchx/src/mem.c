@@ -1964,7 +1964,11 @@ int ocerz_mem_register_range(uint64_t glo, uint64_t ghi)
         map_lock_release();
         return OCERZ_OK;
     }
-    if (lo < OCERZ_LOW_LIMIT || reserve_host_fixed(lo, hi - lo) != lo) {
+    if (
+#if defined(__APPLE__)
+        lo < OCERZ_LOW_LIMIT ||
+#endif
+        reserve_host_fixed(lo, hi - lo) != lo) {
         map_lock_release();
         return OCERZ_ENOMEM;
     }
@@ -2245,7 +2249,11 @@ int ocerz_map_hint(uint64_t gaddr, uint64_t len, int prot)
         return OCERZ_ENOMEM;
     uint64_t lo = gaddr & ~(OCERZ_HOST_PAGE - 1);
     uint64_t hi = round_up(gaddr + len);
-    if (lo == 0 || hi <= lo || lo < OCERZ_LOW_LIMIT)
+    if (lo == 0 || hi <= lo
+#if defined(__APPLE__)
+        || lo < OCERZ_LOW_LIMIT
+#endif
+        )
         return OCERZ_ENOMEM;
     map_lock_acquire();
     if (region_for_range(lo, hi)) {

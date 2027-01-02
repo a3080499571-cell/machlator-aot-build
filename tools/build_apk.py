@@ -40,6 +40,8 @@ OUT_APK = ROOT / "work" / "Machlator.apk"
 VARIANTS = {
     "ludashi": ("com.ludashi.benchmark", "Machlator LD", "ld", ROOT / "work" / "Machlator-ludashi.apk"),
     "pubg": ("com.tencent.ig", "Machlator PG", "pg", ROOT / "work" / "Machlator-pubg.apk"),
+    # A normal build that installs beside the store app: its own package name, its own label, the ordinary icon.
+    "mine": ("com.K1rAQu.Machlator.mine", "Machlator Mine", "", ROOT / "work" / "Machlator-mine.apk"),
 }
 # Object files and dependency lists survive between builds (WORK is wiped every time): only translation units whose
 # source, headers or flags changed are compiled again.

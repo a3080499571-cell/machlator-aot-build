@@ -1,0 +1,50 @@
+name: Branch build (push)
+
+on:
+  push:
+    branches: [feat/aot-seed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain cache (JDK, Kotlin, Android SDK / NDK)
+        uses: actions/cache@v4
+        with:
+          path: .deps
+          key: apk-toolchain-${{ hashFiles('tools/toolchain.py') }}
+
+      - name: A fixed key for this branch (so a new build installs over the last one)
+        run: |
+          mkdir -p work
+          if [ -n "${{ vars.MINE_KEYSTORE }}" ]; then
+            printf '%s' "${{ vars.MINE_KEYSTORE }}" | base64 -d > work/debug.keystore
+            echo "using the kept key"
+          else
+            echo "no kept key; build_apk.py will make one for this run only"
+          fi
+
+      - name: Build (self-signed)
+        env:
+          MACHLATOR_FULL_SPEED: "1"
+          MACHLATOR_PINNED_KOTLIN: "1"
+        run: python3 tools/build_apk.py --keep-version --accept-licenses --mine
+
+      - name: Name the APKs
+        run: |
+          mkdir -p out
+          cp work/Machlator.apk out/Machlator-mine.apk
+          cp work/Machlator-mine.apk out/Machlator-normal-mine.apk
+          sha256sum out/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: machlator-mine
+          path: out/*.apk
+          if-no-files-found: error
