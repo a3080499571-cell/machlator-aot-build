@@ -240,33 +240,46 @@ static int guest_mmap(OcerzVM *vm, OcerzCPU *cpu, const uint64_t a[6], uint64_t 
         return EINVAL;
     const int anon = (flags & DARWIN_MAP_ANON) != 0 || fd < 0;
     const int fixed = (flags & DARWIN_MAP_FIXED) != 0;
+    if ((flags & DARWIN_MAP_SHARED) && (prot & PROT_WRITE))
+        ocerz_jit_require_ordered(vm);
+
+    /* MAP_SHARED mappings are real shared mappings (ocerz_map_shared_file /
+       ocerz_map_shared_anon in mem.c): another process's writes are seen and a
+       writable one's writes reach the file. */
     if (!anon) {
-        /* A file mapping: the file's bytes go into the guest arena.  MAP_SHARED with a
-           writable prot would need the guest's writes to reach the file -- that is not
-           done here: such a call fails with EINVAL rather than pretending.  Everything
-           else (MAP_PRIVATE, or a read-only MAP_SHARED) is a copy of the file, which is
-           what a game's data files need.  Bytes past the end of the file stay zero. */
-        int shared_wr = (flags & DARWIN_MAP_SHARED) && (prot & PROT_WRITE);
         if ((off & 0xfffu) != 0)
             return EINVAL;
         uint64_t g = 0;
         if (fixed) {
             if (addr == 0 || (addr & 0xfff))
                 return EINVAL;
-            uint64_t r = addr;
-            ocerz_unmap(r, len);
-            if (ocerz_map_fixed(r, len, PROT_READ | PROT_WRITE) != OCERZ_OK) {
-                if (ocerz_mem_register_range(r, r + len) != OCERZ_OK ||
-                    ocerz_map_fixed(r, len, PROT_READ | PROT_WRITE) != OCERZ_OK)
-                    return ENOMEM;
-            }
-            g = r;
+            ocerz_unmap(addr, len);
+            int rc = ocerz_map_fixed(addr, len, PROT_READ | PROT_WRITE);
+            if (rc != OCERZ_OK && ocerz_mem_register_range(addr, addr + len) == OCERZ_OK)
+                rc = ocerz_map_fixed(addr, len, PROT_READ | PROT_WRITE);
+            if (rc != OCERZ_OK)
+                return ENOMEM;
+            g = addr;
         } else {
             g = ocerz_map_anywhere(len, PROT_READ | PROT_WRITE);
             if (g == 0)
                 return ENOMEM;
         }
-        /* read what the file has, from `off`, up to len */
+        if (flags & DARWIN_MAP_SHARED) {
+            const int padded_kuser = (g == 0x7ffe0000ull && len == OCERZ_GUEST_PAGE_SIZE &&
+                                      off == 0 && fixed && !(prot & PROT_WRITE));
+            int rc = padded_kuser ? ocerz_map_shared_file_padded(g, len, prot, fd, off)
+                                  : ocerz_map_shared_file(g, len, prot, fd, off);
+            if (rc == OCERZ_OK) {
+                if (padded_kuser) ocerz_jit_require_ordered(vm);
+                *out = g;
+                return 0;
+            }
+            if (padded_kuser || (prot & PROT_WRITE)) {
+                ocerz_unmap(g, len);
+                return rc == OCERZ_EUNSUP ? EINVAL : ENOMEM;
+            }
+        }
         uint64_t done = 0;
         while (done < len) {
             ssize_t n = pread(fd, guest_ptr(g + done), (size_t)(len - done), (off_t)(off + done));
@@ -279,13 +292,6 @@ static int guest_mmap(OcerzVM *vm, OcerzCPU *cpu, const uint64_t a[6], uint64_t 
                 break;
             done += (uint64_t)n;
         }
-        if (shared_wr) {
-            if (shared_map_add(g, len, fd, off) != 0) {
-                ocerz_unmap(g, len);
-                return ENOMEM;
-            }
-            ocerz_jit_require_ordered(vm);
-        }
         if (ocerz_protect(g, len, prot) != OCERZ_OK) {
             ocerz_unmap(g, len);
             return ENOMEM;
@@ -293,8 +299,6 @@ static int guest_mmap(OcerzVM *vm, OcerzCPU *cpu, const uint64_t a[6], uint64_t 
         *out = g;
         return 0;
     }
-    if ((flags & DARWIN_MAP_SHARED) && (prot & PROT_WRITE))
-        ocerz_jit_require_ordered(vm);
     if (fixed) {
         if (addr == 0 || (addr & 0xfff))
             return EINVAL;
@@ -303,6 +307,13 @@ static int guest_mmap(OcerzVM *vm, OcerzCPU *cpu, const uint64_t a[6], uint64_t 
             rc = ocerz_map_fixed(addr, len, prot);
         if (rc != OCERZ_OK)
             return ENOMEM;
+        if (flags & DARWIN_MAP_SHARED) {
+            int cr = ocerz_map_shared_anon(addr, len, prot);
+            if (cr != OCERZ_OK) {
+                ocerz_unmap(addr, len);
+                return cr == OCERZ_EUNSUP ? EINVAL : ENOMEM;
+            }
+        }
         *out = addr;
         return 0;
     }
@@ -313,6 +324,13 @@ static int guest_mmap(OcerzVM *vm, OcerzCPU *cpu, const uint64_t a[6], uint64_t 
         g = ocerz_map_anywhere(len, prot);
     if (g == 0)
         return ENOMEM;
+    if (flags & DARWIN_MAP_SHARED) {
+        int cr = ocerz_map_shared_anon(g, len, prot);
+        if (cr != OCERZ_OK) {
+            ocerz_unmap(g, len);
+            return cr == OCERZ_EUNSUP ? EINVAL : ENOMEM;
+        }
+    }
     *out = g;
     return 0;
 }
